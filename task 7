@@ -1,0 +1,182 @@
+import pandas as pd
+from itertools import product
+
+# Dataset: 5 students, 20 days each
+data = [
+    ["S1", 1, "H", "R"], ["S1", 2, "H", "B"], ["S1", 3, "S", "G"],
+    ["S1", 4, "H", "R"], ["S1", 5, "H", "R"], ["S1", 6, "S", "B"],
+    ["S1", 7, "S", "G"], ["S1", 8, "H", "B"], ["S1", 9, "H", "R"],
+    ["S1", 10, "H", "G"], ["S1", 11, "S", "B"], ["S1", 12, "S", "G"],
+    ["S1", 13, "H", "R"], ["S1", 14, "H", "B"], ["S1", 15, "S", "G"],
+    ["S1", 16, "S", "B"], ["S1", 17, "H", "R"], ["S1", 18, "H", "G"],
+    ["S1", 19, "S", "B"], ["S1", 20, "H", "R"],
+
+    ["S2", 1, "S", "G"], ["S2", 2, "S", "B"], ["S2", 3, "H", "R"],
+    ["S2", 4, "H", "B"], ["S2", 5, "S", "G"], ["S2", 6, "S", "G"],
+    ["S2", 7, "H", "R"], ["S2", 8, "H", "B"], ["S2", 9, "S", "G"],
+    ["S2", 10, "S", "B"], ["S2", 11, "H", "R"], ["S2", 12, "H", "R"],
+    ["S2", 13, "S", "G"], ["S2", 14, "H", "B"], ["S2", 15, "H", "R"],
+    ["S2", 16, "S", "G"], ["S2", 17, "S", "B"], ["S2", 18, "H", "R"],
+    ["S2", 19, "H", "B"], ["S2", 20, "S", "G"],
+
+    ["S3", 1, "H", "R"], ["S3", 2, "H", "R"], ["S3", 3, "H", "B"],
+    ["S3", 4, "S", "G"], ["S3", 5, "S", "B"], ["S3", 6, "H", "R"],
+    ["S3", 7, "H", "G"], ["S3", 8, "S", "B"], ["S3", 9, "S", "G"],
+    ["S3", 10, "H", "R"], ["S3", 11, "H", "B"], ["S3", 12, "S", "G"],
+    ["S3", 13, "S", "G"], ["S3", 14, "H", "R"], ["S3", 15, "H", "B"],
+    ["S3", 16, "S", "G"], ["S3", 17, "H", "R"], ["S3", 18, "H", "B"],
+    ["S3", 19, "S", "G"], ["S3", 20, "S", "B"],
+
+    ["S4", 1, "S", "B"], ["S4", 2, "H", "R"], ["S4", 3, "H", "R"],
+    ["S4", 4, "S", "G"], ["S4", 5, "S", "B"], ["S4", 6, "S", "G"],
+    ["S4", 7, "H", "R"], ["S4", 8, "H", "B"], ["S4", 9, "H", "R"],
+    ["S4", 10, "S", "G"], ["S4", 11, "S", "B"], ["S4", 12, "H", "R"],
+    ["S4", 13, "H", "B"], ["S4", 14, "S", "G"], ["S4", 15, "H", "R"],
+    ["S4", 16, "H", "B"], ["S4", 17, "S", "G"], ["S4", 18, "S", "B"],
+    ["S4", 19, "H", "R"], ["S4", 20, "H", "G"],
+
+    ["S5", 1, "H", "B"], ["S5", 2, "S", "G"], ["S5", 3, "S", "G"],
+    ["S5", 4, "H", "R"], ["S5", 5, "H", "B"], ["S5", 6, "H", "R"],
+    ["S5", 7, "S", "G"], ["S5", 8, "S", "B"], ["S5", 9, "H", "R"],
+    ["S5", 10, "H", "B"], ["S5", 11, "S", "G"], ["S5", 12, "S", "B"],
+    ["S5", 13, "H", "R"], ["S5", 14, "S", "G"], ["S5", 15, "S", "B"],
+    ["S5", 16, "H", "R"], ["S5", 17, "H", "B"], ["S5", 18, "S", "G"],
+    ["S5", 19, "H", "R"], ["S5", 20, "H", "B"]
+]
+
+df = pd.DataFrame(
+    data,
+    columns=["StudentID", "Day", "Mood", "ShirtColor"]
+)
+
+moods = ["H", "S"]
+colors = ["R", "G", "B"]
+
+# Sort dataset
+df = df.sort_values(["StudentID", "Day"])
+
+# Part 1: Initial Probability Distribution
+first_days = df.groupby("StudentID").first()
+
+initial_counts = first_days["Mood"].value_counts()
+
+initial_probabilities = {
+    mood: initial_counts.get(mood, 0) / len(first_days)
+    for mood in moods
+}
+
+initial_matrix = pd.DataFrame(
+    [initial_probabilities],
+    index=["Initial Probability"]
+)
+
+# Part 1: Transition Matrix
+transition_counts = pd.DataFrame(
+    0, index=moods, columns=moods
+)
+
+for student_id, group in df.groupby("StudentID"):
+    student_moods = group["Mood"].tolist()
+
+    for i in range(len(student_moods) - 1):
+        current_mood = student_moods[i]
+        next_mood = student_moods[i + 1]
+
+        transition_counts.loc[current_mood, next_mood] += 1
+
+transition_matrix = transition_counts.div(
+    transition_counts.sum(axis=1), axis=0
+).fillna(0)
+
+# Part 1: Emission Matrix
+emission_counts = pd.DataFrame(
+    0, index=moods, columns=colors
+)
+
+for _, row in df.iterrows():
+    emission_counts.loc[
+        row["Mood"], row["ShirtColor"]
+    ] += 1
+
+emission_matrix = emission_counts.div(
+    emission_counts.sum(axis=1), axis=0
+).fillna(0)
+
+# Display probability matrices
+print("=" * 60)
+print("HIDDEN MARKOV MODEL: STUDENT MOOD ANALYSIS")
+print("=" * 60)
+
+print("\n1. INITIAL PROBABILITY DISTRIBUTION")
+print(initial_matrix.round(4))
+
+print("\n2. TRANSITION MATRIX")
+print(transition_matrix.round(4))
+
+print("\n3. EMISSION MATRIX")
+print(emission_matrix.round(4))
+
+# Part 2: Testing Model
+observations = ["R", "B", "G"]
+
+print("\n" + "=" * 60)
+print("PROBABILITY CALCULATIONS")
+print("=" * 60)
+
+results = {}
+
+all_sequences = list(product(moods, repeat=3))
+
+for sequence in all_sequences:
+    m1, m2, m3 = sequence
+
+    probability = (
+        initial_probabilities[m1]
+        * emission_matrix.loc[m1, observations[0]]
+        * transition_matrix.loc[m1, m2]
+        * emission_matrix.loc[m2, observations[1]]
+        * transition_matrix.loc[m2, m3]
+        * emission_matrix.loc[m3, observations[2]]
+    )
+
+    results[sequence] = probability
+
+    print(
+        f"{sequence}: "
+        f"{probability:.10f}"
+    )
+
+# Find most likely mood sequence
+best_sequence = max(results, key=results.get)
+best_probability = results[best_sequence]
+
+print("\n" + "=" * 60)
+print("FINAL RESULT")
+print("=" * 60)
+
+print("Observed shirt colors:", observations)
+print("Most likely mood sequence:", best_sequence)
+print(f"Maximum probability: {best_probability:.10f}")
+
+print("\nMood interpretation:")
+
+for day, mood in enumerate(best_sequence, start=1):
+    mood_name = "Happy" if mood == "H" else "Sad"
+    print(f"Day {day}: {mood_name}")
+
+# Save dataset and results
+df.to_csv("student_mood_dataset.csv", index=False)
+
+results_df = pd.DataFrame([
+    {
+        "Mood Sequence": str(sequence),
+        "Probability": probability
+    }
+    for sequence, probability in results.items()
+])
+
+results_df.to_csv("hmm_results.csv", index=False)
+
+print("\nFiles saved successfully:")
+print("student_mood_dataset.csv")
+print("hmm_results.csv")
