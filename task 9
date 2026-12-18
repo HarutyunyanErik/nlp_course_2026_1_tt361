@@ -1,0 +1,434 @@
+import os
+import re
+import json
+import glob
+import unicodedata
+from collections import Counter
+
+import nltk
+from gensim.models import Word2Vec
+from gensim.utils import simple_preprocess
+from nltk.tokenize import sent_tokenize
+
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+DATASET_PATH = "dataset"
+
+CATEGORIES = [
+    "accidents",
+    "culture",
+    "economy",
+    "politics",
+    "society",
+    "sport",
+    "weather"
+]
+
+MODEL_DIR = "models"
+
+MODEL_PATH = os.path.join(MODEL_DIR, "armenian_word2vec.model")
+VECTORS_PATH = os.path.join(MODEL_DIR, "armenian_word_vectors.kv")
+VOCAB_PATH = os.path.join(MODEL_DIR, "vocabulary.json")
+
+VECTOR_SIZE = 300
+WINDOW_SIZE = 5
+NEGATIVE_SAMPLES = 15
+EPOCHS = 20
+MIN_WORD_FREQUENCY = 5
+
+os.makedirs(MODEL_DIR, exist_ok=True)
+
+
+# ============================================================
+# 2. ARMENIAN TEXT NORMALIZATION
+# ============================================================
+
+def normalize_text(text):
+
+    text = unicodedata.normalize("NFC", text)
+
+    text = text.replace("\ufeff", " ")
+    text = text.replace("\u200b", " ")
+
+    text = re.sub(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", " ", text)
+
+    text = re.sub(r"\d{1,2}:\d{2}", " ", text)
+
+    text = re.sub(r"\d+", " ", text)
+
+    text = re.sub(r"[^\u0531-\u058F\s.,!?՝։՛՜՞«»“”\"'()\-]", " ", text)
+
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip()
+
+
+# ============================================================
+# 3. SENTENCE SPLITTING
+# ============================================================
+
+def split_sentences(text):
+
+    sentences = re.split(
+        r"(?<=[։.!?])\s+",
+        text
+    )
+
+    return [
+        sentence.strip()
+        for sentence in sentences
+        if sentence.strip()
+    ]
+
+
+# ============================================================
+# 4. ARMENIAN TOKENIZATION
+# ============================================================
+
+def tokenize_sentence(sentence):
+
+    words = re.findall(
+        r"[\u0531-\u058F]+",
+        sentence.lower()
+    )
+
+    return [
+        word for word in words
+        if len(word) > 1
+    ]
+
+
+# ============================================================
+# 5. LOAD DATASET
+# ============================================================
+
+def load_dataset():
+
+    print("\nLoading Armenian news dataset...")
+
+    all_documents = []
+    category_statistics = {}
+
+    for category in CATEGORIES:
+
+        category_path = os.path.join(
+            DATASET_PATH,
+            category
+        )
+
+        if not os.path.isdir(category_path):
+            print(f"Warning: Category not found: {category}")
+            continue
+
+        files = glob.glob(
+            os.path.join(category_path, "*.txt")
+        )
+
+        category_statistics[category] = len(files)
+
+        for file_path in files:
+
+            try:
+                with open(
+                    file_path,
+                    "r",
+                    encoding="utf-8"
+                ) as file:
+
+                    text = file.read()
+
+                    if text.strip():
+                        all_documents.append(text)
+
+            except (OSError, UnicodeDecodeError) as error:
+                print(f"Error reading {file_path}: {error}")
+
+    print("\nDataset Statistics:")
+
+    for category, count in category_statistics.items():
+        print(f"{category}: {count} files")
+
+    print("\nTotal documents:", len(all_documents))
+
+    return all_documents
+
+
+# ============================================================
+# 6. PREPROCESS DATASET
+# ============================================================
+
+def preprocess_dataset(documents):
+
+    print("\nPreprocessing Armenian texts...")
+
+    tokenized_sentences = []
+
+    for document in documents:
+
+        normalized = normalize_text(document)
+
+        sentences = split_sentences(normalized)
+
+        for sentence in sentences:
+
+            tokens = tokenize_sentence(sentence)
+
+            if tokens:
+                tokenized_sentences.append(tokens)
+
+    print("Total sentences:", len(tokenized_sentences))
+
+    return tokenized_sentences
+
+
+# ============================================================
+# 7. REMOVE RARE WORDS
+# ============================================================
+
+def filter_rare_words(sentences):
+
+    print("\nFiltering rare words...")
+
+    word_frequency = Counter(
+        word
+        for sentence in sentences
+        for word in sentence
+    )
+
+    filtered_sentences = []
+
+    for sentence in sentences:
+
+        filtered = [
+            word for word in sentence
+            if word_frequency[word] >= MIN_WORD_FREQUENCY
+        ]
+
+        if filtered:
+            filtered_sentences.append(filtered)
+
+    vocabulary = Counter(
+        word
+        for sentence in filtered_sentences
+        for word in sentence
+    )
+
+    print("Original vocabulary size:", len(word_frequency))
+    print("Filtered vocabulary size:", len(vocabulary))
+
+    return filtered_sentences
+
+
+# ============================================================
+# 8. TRAIN WORD2VEC MODEL
+# ============================================================
+
+def train_word2vec(sentences):
+
+    print("\nTraining Armenian Word2Vec model...")
+
+    model = Word2Vec(
+        sentences=sentences,
+        vector_size=VECTOR_SIZE,
+        window=WINDOW_SIZE,
+        min_count=MIN_WORD_FREQUENCY,
+        workers=max(1, os.cpu_count() - 1),
+        sg=1,
+        negative=NEGATIVE_SAMPLES,
+        epochs=EPOCHS,
+        seed=42
+    )
+
+    print("\nModel training completed!")
+
+    print("Architecture: Skip-gram")
+    print("Vector size:", VECTOR_SIZE)
+    print("Window size:", WINDOW_SIZE)
+    print("Negative samples:", NEGATIVE_SAMPLES)
+    print("Epochs:", EPOCHS)
+    print("Vocabulary size:", len(model.wv))
+
+    return model
+
+
+# ============================================================
+# 9. SAVE MODEL AND VOCABULARY
+# ============================================================
+
+def save_model(model):
+
+    print("\nSaving model...")
+
+    model.save(MODEL_PATH)
+
+    model.wv.save(VECTORS_PATH)
+
+    vocabulary = {
+        word: index
+        for index, word in enumerate(model.wv.index_to_key)
+    }
+
+    with open(
+        VOCAB_PATH,
+        "w",
+        encoding="utf-8"
+    ) as file:
+
+        json.dump(
+            vocabulary,
+            file,
+            ensure_ascii=False,
+            indent=4
+        )
+
+    print("Model saved:", MODEL_PATH)
+    print("Word vectors saved:", VECTORS_PATH)
+    print("Vocabulary saved:", VOCAB_PATH)
+
+
+# ============================================================
+# 10. WORD SIMILARITY
+# ============================================================
+
+def find_similar_words(model):
+
+    print("\n" + "=" * 60)
+    print("WORD SIMILARITY")
+    print("=" * 60)
+
+    while True:
+
+        word = input(
+            "\nEnter an Armenian word "
+            "(or 'exit' to continue): "
+        ).strip().lower()
+
+        if word == "exit":
+            break
+
+        if word not in model.wv:
+            print("Word not found in vocabulary.")
+            continue
+
+        print(f"\nWords similar to '{word}':")
+
+        similar_words = model.wv.most_similar(
+            word,
+            topn=10
+        )
+
+        for similar_word, similarity in similar_words:
+            print(f"{similar_word}: {similarity:.4f}")
+
+
+# ============================================================
+# 11. WORD VECTOR INSPECTION
+# ============================================================
+
+def inspect_word_vector(model):
+
+    print("\n" + "=" * 60)
+    print("WORD VECTOR INSPECTION")
+    print("=" * 60)
+
+    while True:
+
+        word = input(
+            "\nEnter a word to view its vector "
+            "(or 'exit' to continue): "
+        ).strip().lower()
+
+        if word == "exit":
+            break
+
+        if word not in model.wv:
+            print("Word not found in vocabulary.")
+            continue
+
+        vector = model.wv[word]
+
+        print("\nWord:", word)
+        print("Vector dimensions:", len(vector))
+        print("Vector values:")
+        print(vector)
+
+
+# ============================================================
+# 12. MODEL INFORMATION
+# ============================================================
+
+def display_model_information(model, sentences):
+
+    print("\n" + "=" * 60)
+    print("ARMENIAN WORD2VEC MODEL INFORMATION")
+    print("=" * 60)
+
+    total_words = sum(
+        len(sentence)
+        for sentence in sentences
+    )
+
+    print("Total sentences:", len(sentences))
+    print("Total processed words:", total_words)
+    print("Vocabulary size:", len(model.wv))
+    print("Vector dimensions:", model.vector_size)
+    print("Training window:", model.window)
+    print("Architecture: Skip-gram")
+    print("Negative sampling:", model.negative)
+    print("Training epochs:", EPOCHS)
+
+
+# ============================================================
+# 13. MAIN PROGRAM
+# ============================================================
+
+def main():
+
+    print("=" * 60)
+    print("ARMENIAN WORD2VEC MODEL DEVELOPMENT")
+    print("=" * 60)
+
+    documents = load_dataset()
+
+    if not documents:
+        print("\nError: No documents found.")
+        print("Check the dataset folder structure.")
+        return
+
+    sentences = preprocess_dataset(documents)
+
+    if not sentences:
+        print("\nError: No valid Armenian sentences found.")
+        return
+
+    sentences = filter_rare_words(sentences)
+
+    if not sentences:
+        print("\nError: No words remain after filtering.")
+        return
+
+    model = train_word2vec(sentences)
+
+    save_model(model)
+
+    display_model_information(model, sentences)
+
+    find_similar_words(model)
+
+    inspect_word_vector(model)
+
+    print("\n" + "=" * 60)
+    print("WORD2VEC TRAINING FINISHED SUCCESSFULLY")
+    print("=" * 60)
+
+
+# ============================================================
+# 14. EXECUTION
+# ============================================================
+
+if __name__ == "__main__":
+    main()
+
