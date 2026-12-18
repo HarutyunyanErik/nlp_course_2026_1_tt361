@@ -1,0 +1,181 @@
+import re
+import random
+from collections import defaultdict, Counter
+
+
+def read_poem(filename):
+    try:
+        with open(filename, "r", encoding="utf-8") as file:
+            return file.readlines()
+    except FileNotFoundError:
+        print(f"Error: File '{filename}' not found.")
+        return None
+    except OSError as error:
+        print(f"Error reading file: {error}")
+        return None
+
+
+def preprocess(lines):
+    processed_lines = []
+
+    for line in lines:
+        line = line.lower()
+        line = re.sub(r"[^a-z\s]", "", line)
+        words = line.split()
+
+        if words:
+            processed_lines.append(words)
+
+    return processed_lines
+
+
+def train_markov_chain(lines):
+    initial_counts = Counter()
+    first_order_counts = defaultdict(Counter)
+    second_order_counts = defaultdict(Counter)
+
+    for words in lines:
+        if not words:
+            continue
+
+        initial_counts[words[0]] += 1
+
+        sequence = words + ["END"]
+
+        for i in range(len(sequence) - 1):
+            first_order_counts[sequence[i]][sequence[i + 1]] += 1
+
+        for i in range(len(sequence) - 2):
+            second_order_counts[(sequence[i], sequence[i + 1])][sequence[i + 2]] += 1
+
+    total_lines = sum(initial_counts.values())
+
+    initial_probabilities = {
+        word: count / total_lines
+        for word, count in initial_counts.items()
+    }
+
+    first_order_probabilities = {}
+
+    for word, transitions in first_order_counts.items():
+        total = sum(transitions.values())
+
+        first_order_probabilities[word] = {
+            next_word: count / total
+            for next_word, count in transitions.items()
+        }
+
+    second_order_probabilities = {}
+
+    for pair, transitions in second_order_counts.items():
+        total = sum(transitions.values())
+
+        second_order_probabilities[pair] = {
+            next_word: count / total
+            for next_word, count in transitions.items()
+        }
+
+    return (
+        initial_probabilities,
+        first_order_probabilities,
+        second_order_probabilities
+    )
+
+
+def weighted_choice(probabilities):
+    words = list(probabilities.keys())
+    weights = list(probabilities.values())
+
+    cumulative_probabilities = []
+    cumulative = 0
+
+    for weight in weights:
+        cumulative += weight
+        cumulative_probabilities.append(cumulative)
+
+    r = random.random()
+
+    for word, probability in zip(words, cumulative_probabilities):
+        if r <= probability:
+            return word
+
+    return words[-1]
+
+
+def generate_line(initial_probabilities,
+                  first_order_probabilities,
+                  second_order_probabilities,
+                  max_words=20):
+
+    first_word = weighted_choice(initial_probabilities)
+    generated_words = [first_word]
+
+    second_word = weighted_choice(
+        first_order_probabilities[first_word]
+    )
+
+    if second_word == "END":
+        return " ".join(generated_words).capitalize()
+
+    generated_words.append(second_word)
+
+    while len(generated_words) < max_words:
+
+        pair = (generated_words[-2], generated_words[-1])
+
+        if pair in second_order_probabilities:
+            probabilities = second_order_probabilities[pair]
+        else:
+            probabilities = first_order_probabilities.get(
+                generated_words[-1]
+            )
+
+        if not probabilities:
+            break
+
+        next_word = weighted_choice(probabilities)
+
+        if next_word == "END":
+            break
+
+        generated_words.append(next_word)
+
+    return " ".join(generated_words).capitalize()
+
+
+def main():
+    filename = "robert_frost.txt"
+
+    poem = read_poem(filename)
+
+    if poem is None:
+        return
+
+    processed_lines = preprocess(poem)
+
+    if not processed_lines:
+        print("Error: The poem contains no valid words.")
+        return
+
+    (
+        initial_probabilities,
+        first_order_probabilities,
+        second_order_probabilities
+    ) = train_markov_chain(processed_lines)
+
+    print("\nMARKOV CHAIN POETRY GENERATOR")
+    print("=" * 40)
+
+    print("\nGenerated Poetry:\n")
+
+    for i in range(4):
+        line = generate_line(
+            initial_probabilities,
+            first_order_probabilities,
+            second_order_probabilities
+        )
+
+        print(line)
+
+if __name__ == "__main__":
+    main()
