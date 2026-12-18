@@ -1,0 +1,444 @@
+
+import os
+import re
+import json
+
+from gensim import corpora
+from gensim.models import LdaModel
+from gensim.parsing.preprocessing import STOPWORDS
+
+from sklearn.datasets import fetch_20newsgroups
+
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+MODEL_DIR = "models"
+MODEL_PATH = os.path.join(MODEL_DIR, "lda_model")
+DICTIONARY_PATH = os.path.join(MODEL_DIR, "dictionary")
+LABELS_PATH = os.path.join(MODEL_DIR, "topic_labels.json")
+
+NUM_TOPICS = 10
+
+os.makedirs(MODEL_DIR, exist_ok=True)
+
+
+# ============================================================
+# 2. TEXT PREPROCESSING
+# ============================================================
+
+def preprocess(text):
+    text = text.lower()
+
+    words = re.findall(r"\b[a-z]{3,}\b", text)
+
+    words = [
+        word for word in words
+        if word not in STOPWORDS
+    ]
+
+    return words
+
+
+# ============================================================
+# 3. LOAD DATASET
+# ============================================================
+
+def load_dataset():
+
+    print("\nLoading 20 Newsgroups dataset...")
+
+    dataset = fetch_20newsgroups(
+        subset="train",
+        remove=("headers", "footers", "quotes"),
+        shuffle=True,
+        random_state=42
+    )
+
+    documents = dataset.data[:1000]
+
+    print("Total documents:", len(documents))
+
+    return documents
+
+
+# ============================================================
+# 4. TRAIN LDA MODEL
+# ============================================================
+
+def train_model():
+
+    print("\nPreprocessing documents...")
+
+    documents = load_dataset()
+
+    processed_documents = [
+        preprocess(document)
+        for document in documents
+    ]
+
+    processed_documents = [
+        document for document in processed_documents
+        if document
+    ]
+
+    print("Processed documents:", len(processed_documents))
+
+    print("\nCreating dictionary...")
+
+    dictionary = corpora.Dictionary(processed_documents)
+
+    dictionary.filter_extremes(
+        no_below=5,
+        no_above=0.5
+    )
+
+    print("Vocabulary size:", len(dictionary))
+
+    print("\nCreating Bag-of-Words corpus...")
+
+    corpus = [
+        dictionary.doc2bow(document)
+        for document in processed_documents
+    ]
+
+    print("\nTraining LDA model...")
+
+    lda_model = LdaModel(
+        corpus=corpus,
+        id2word=dictionary,
+        num_topics=NUM_TOPICS,
+        passes=15,
+        alpha="auto",
+        eta="auto",
+        random_state=42
+    )
+
+    lda_model.save(MODEL_PATH)
+    dictionary.save(DICTIONARY_PATH)
+
+    print("\nModel trained and saved successfully!")
+
+    print("\n" + "=" * 60)
+    print("DISCOVERED TOPICS")
+    print("=" * 60)
+
+    for topic_id, words in lda_model.print_topics(
+        num_topics=NUM_TOPICS,
+        num_words=15
+    ):
+        print(f"\nTopic {topic_id}:")
+        print(words)
+
+    return lda_model, dictionary
+
+
+# ============================================================
+# 5. TOPIC LABELING
+# ============================================================
+
+def label_topics(lda_model):
+
+    print("\n" + "=" * 60)
+    print("TOPIC LABELING")
+    print("=" * 60)
+
+    topic_labels = {}
+
+    for topic_id in range(lda_model.num_topics):
+
+        words = lda_model.show_topic(
+            topic_id,
+            topn=20
+        )
+
+        print(f"\nTopic {topic_id}")
+        print("-" * 60)
+
+        for word, probability in words:
+            print(f"{word:<20} {probability:.4f}")
+
+        name = input(
+            f"\nEnter a name for Topic {topic_id} "
+            "(press Enter to skip): "
+        ).strip()
+
+        if name:
+            topic_labels[str(topic_id)] = name
+        else:
+            topic_labels[str(topic_id)] = f"Topic {topic_id}"
+
+    with open(LABELS_PATH, "w", encoding="utf-8") as file:
+        json.dump(
+            topic_labels,
+            file,
+            indent=4,
+            ensure_ascii=False
+        )
+
+    print("\n" + "=" * 60)
+    print("FINAL TOPIC LABELS")
+    print("=" * 60)
+
+    for topic_id, name in topic_labels.items():
+        print(f"Topic {topic_id}: {name}")
+
+    print("\nTopic labels saved successfully!")
+
+
+# ============================================================
+# 6. LOAD TOPIC LABELS
+# ============================================================
+
+def load_labels(lda_model):
+
+    if os.path.exists(LABELS_PATH):
+
+        with open(LABELS_PATH, "r", encoding="utf-8") as file:
+            return json.load(file)
+
+    return {
+        str(i): f"Topic {i}"
+        for i in range(lda_model.num_topics)
+    }
+
+
+# ============================================================
+# 7. DOCUMENT CLASSIFICATION
+# ============================================================
+
+def classify_document(text, lda_model, dictionary):
+
+    words = preprocess(text)
+
+    bow = dictionary.doc2bow(words)
+
+    if not bow:
+        return []
+
+    topic_distribution = lda_model.get_document_topics(
+        bow,
+        minimum_probability=0
+    )
+
+    topic_distribution = sorted(
+        topic_distribution,
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    return topic_distribution[:3]
+
+
+# ============================================================
+# 8. DISPLAY ALL TOPICS
+# ============================================================
+
+def display_topics(lda_model, topic_labels):
+
+    print("\n" + "=" * 60)
+    print("LOADED TOPICS")
+    print("=" * 60)
+
+    for topic_id in range(lda_model.num_topics):
+
+        name = topic_labels.get(
+            str(topic_id),
+            f"Topic {topic_id}"
+        )
+
+        words = lda_model.show_topic(
+            topic_id,
+            topn=5
+        )
+
+        print(f"\nTopic {topic_id}: {name}")
+        print("Top 5 words:")
+
+        for word, probability in words:
+            print(f"  {word}: {probability:.4f}")
+
+
+# ============================================================
+# 9. DISPLAY CLASSIFICATION RESULTS
+# ============================================================
+
+def display_classification(
+    text,
+    lda_model,
+    dictionary,
+    topic_labels,
+    sample_number=None
+):
+
+    if sample_number is not None:
+        print("\n" + "=" * 60)
+        print(f"SAMPLE DOCUMENT {sample_number}")
+        print("=" * 60)
+
+    print("\nDocument preview:")
+    print(text[:250] + ("..." if len(text) > 250 else ""))
+
+    results = classify_document(
+        text,
+        lda_model,
+        dictionary
+    )
+
+    if not results:
+        print("\nNo recognizable words found in the dictionary.")
+        return
+
+    print("\nTop 3 predicted topics:")
+    print("-" * 60)
+
+    for rank, (topic_id, probability) in enumerate(results, 1):
+
+        name = topic_labels.get(
+            str(topic_id),
+            f"Topic {topic_id}"
+        )
+
+        print(f"\n{rank}. {name} (Topic {topic_id})")
+        print(f"Probability: {probability:.4f}")
+        print(f"Percentage: {probability * 100:.2f}%")
+
+        words = lda_model.show_topic(
+            topic_id,
+            topn=5
+        )
+
+        print("Top 5 topic words:")
+
+        for word, word_probability in words:
+            print(f"  {word}: {word_probability:.4f}")
+
+
+# ============================================================
+# 10. SAMPLE DOCUMENTS
+# ============================================================
+
+sample_documents = [
+
+    """The new graphics card delivers amazing performance
+    for gaming. The GPU can handle 4K resolution easily
+    with ray tracing enabled. Gamers will love the improved
+    frame rates.""",
+
+    """Scientists discovered a new exoplanet orbiting
+    a distant star in the habitable zone. The research team
+    published their findings in Nature journal. This discovery
+    could provide insights into planetary formation.""",
+
+    """The basketball team won the championship after
+    an incredible final game. The players celebrated with
+    fans in the stadium. It was the team's first title
+    in twenty years.""",
+
+    """Congress passed a new bill regarding healthcare reform.
+    The president is expected to sign the legislation next week.
+    The policy will affect millions of citizens across
+    the country.""",
+
+    """I love cooking Italian food at home. Pasta carbonara
+    and margherita pizza are my favorite dishes to make.
+    Fresh ingredients make all the difference in
+    authentic recipes."""
+]
+
+
+# ============================================================
+# 11. MAIN PROGRAM
+# ============================================================
+
+def main():
+
+    print("=" * 60)
+    print("LDA TOPIC MODELING SYSTEM")
+    print("=" * 60)
+
+    if os.path.exists(MODEL_PATH) and os.path.exists(DICTIONARY_PATH):
+
+        choice = input(
+            "\nA trained model already exists."
+            "\n1 - Load existing model"
+            "\n2 - Train a new model"
+            "\nChoose: "
+        ).strip()
+
+        if choice == "2":
+            lda_model, dictionary = train_model()
+        else:
+            print("\nLoading existing model...")
+
+            lda_model = LdaModel.load(MODEL_PATH)
+            dictionary = corpora.Dictionary.load(DICTIONARY_PATH)
+
+    else:
+        lda_model, dictionary = train_model()
+
+    print("\nModel loaded successfully!")
+
+    # Topic labeling
+    choice = input(
+        "\nDo you want to assign names to topics? (y/n): "
+    ).strip().lower()
+
+    if choice == "y":
+        label_topics(lda_model)
+
+    topic_labels = load_labels(lda_model)
+
+    # Display all topics
+    display_topics(lda_model, topic_labels)
+
+    # Classify sample documents
+    print("\n\n" + "=" * 60)
+    print("SAMPLE DOCUMENT CLASSIFICATION")
+    print("=" * 60)
+
+    for i, document in enumerate(sample_documents, 1):
+
+        display_classification(
+            document,
+            lda_model,
+            dictionary,
+            topic_labels,
+            i
+        )
+
+    # Interactive classification
+    print("\n\n" + "=" * 60)
+    print("INTERACTIVE DOCUMENT CLASSIFICATION")
+    print("=" * 60)
+
+    while True:
+
+        text = input(
+            "\nEnter a document to classify "
+            "(or type 'exit' to quit):\n"
+        )
+
+        if text.strip().lower() == "exit":
+            print("\nProgram terminated.")
+            break
+
+        if not text.strip():
+            print("Please enter a valid document.")
+            continue
+
+        display_classification(
+            text,
+            lda_model,
+            dictionary,
+            topic_labels
+        )
+
+
+# ============================================================
+# 12. PROGRAM EXECUTION
+# ============================================================
+
+if __name__ == "__main__":
+    main()
