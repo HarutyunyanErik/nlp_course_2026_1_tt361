@@ -1,0 +1,694 @@
+
+import os
+import re
+import nltk
+import numpy as np
+
+from nltk.corpus import brown
+from gensim.models import Word2Vec, FastText
+from glove import Corpus, Glove
+
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+MODEL_DIR = "models"
+
+GLOVE_PATH = os.path.join(MODEL_DIR, "glove_model.model")
+WORD2VEC_PATH = os.path.join(MODEL_DIR, "word2vec.model")
+FASTTEXT_PATH = os.path.join(MODEL_DIR, "fasttext.model")
+
+VECTOR_SIZE = 100
+WINDOW_SIZE = 5
+LEARNING_RATE = 0.05
+EPOCHS = 10
+MIN_COUNT = 1
+
+os.makedirs(MODEL_DIR, exist_ok=True)
+
+nltk.download("brown", quiet=True)
+
+
+# ============================================================
+# 2. MANUALLY ADDED TEST SENTENCES
+# ============================================================
+
+# Insert the exact Group 1-6 sentences from the previous
+# assignment into these lists to ensure a fair comparison.
+
+GROUPS = {
+    "Group 1": [],
+    "Group 2": [],
+    "Group 3": [],
+    "Group 4": [],
+    "Group 5": [],
+    "Group 6": []
+}
+
+
+# ============================================================
+# 3. DATA PREPARATION
+# ============================================================
+
+def preprocess_sentence(sentence):
+
+    sentence = sentence.lower()
+
+    words = re.findall(
+        r"[a-z]+",
+        sentence
+    )
+
+    return words
+
+
+def load_dataset():
+
+    print("\n" + "=" * 60)
+    print("LOADING BROWN CORPUS")
+    print("=" * 60)
+
+    sentences = []
+
+    brown_sentences = brown.sents()
+
+    for sentence in brown_sentences:
+
+        processed = preprocess_sentence(
+            " ".join(sentence)
+        )
+
+        if processed:
+            sentences.append(processed)
+
+    print("Brown corpus sentences:", len(sentences))
+
+    print("\nAdding manually created test sentences...")
+
+    for group_name, group_sentences in GROUPS.items():
+
+        count = 0
+
+        for sentence in group_sentences:
+
+            processed = preprocess_sentence(sentence)
+
+            if processed:
+                sentences.append(processed)
+                count += 1
+
+        print(f"{group_name}: {count} sentences")
+
+    print("\nTotal training sentences:", len(sentences))
+
+    return sentences
+
+
+# ============================================================
+# 4. TRAIN GLOVE MODEL
+# ============================================================
+
+def train_glove(sentences):
+
+    print("\n" + "=" * 60)
+    print("TRAINING GLOVE MODEL")
+    print("=" * 60)
+
+    print("\nCreating co-occurrence matrix...")
+
+    corpus = Corpus()
+
+    corpus.fit(
+        sentences,
+        window=WINDOW_SIZE
+    )
+
+    print("Vocabulary size:", len(corpus.dictionary))
+
+    print("\nTraining GloVe embeddings...")
+
+    glove_model = Glove(
+        no_components=VECTOR_SIZE,
+        learning_rate=LEARNING_RATE
+    )
+
+    glove_model.fit(
+        corpus.matrix,
+        epochs=EPOCHS,
+        no_threads=max(1, os.cpu_count() - 1),
+        verbose=True
+    )
+
+    glove_model.add_dictionary(
+        corpus.dictionary
+    )
+
+    print("\nSaving GloVe model...")
+
+    glove_model.save(GLOVE_PATH)
+
+    print("GloVe model saved:", GLOVE_PATH)
+
+    return glove_model
+
+
+# ============================================================
+# 5. LOAD PREVIOUS WORD2VEC AND FASTTEXT MODELS
+# ============================================================
+
+def load_previous_models():
+
+    print("\n" + "=" * 60)
+    print("LOADING WORD2VEC AND FASTTEXT MODELS")
+    print("=" * 60)
+
+    word2vec_model = None
+    fasttext_model = None
+
+    if os.path.exists(WORD2VEC_PATH):
+
+        word2vec_model = Word2Vec.load(
+            WORD2VEC_PATH
+        )
+
+        print("Word2Vec model loaded successfully.")
+
+    else:
+        print("Word2Vec model not found:", WORD2VEC_PATH)
+
+    if os.path.exists(FASTTEXT_PATH):
+
+        fasttext_model = FastText.load(
+            FASTTEXT_PATH
+        )
+
+        print("FastText model loaded successfully.")
+
+    else:
+        print("FastText model not found:", FASTTEXT_PATH)
+
+    return word2vec_model, fasttext_model
+
+
+# ============================================================
+# 6. LOAD GLOVE MODEL
+# ============================================================
+
+def load_glove():
+
+    print("\nLoading GloVe model...")
+
+    if not os.path.exists(GLOVE_PATH):
+        print("GloVe model not found.")
+        return None
+
+    glove_model = Glove.load(GLOVE_PATH)
+
+    print("GloVe model loaded successfully.")
+
+    return glove_model
+
+
+# ============================================================
+# 7. WORD VECTOR FUNCTIONS
+# ============================================================
+
+def get_vector(model, word, model_type):
+
+    word = word.lower()
+
+    try:
+
+        if model_type == "GloVe":
+
+            if word not in model.dictionary:
+                return None
+
+            word_id = model.dictionary[word]
+
+            return model.word_vectors[word_id]
+
+        elif model_type == "Word2Vec":
+
+            if word not in model.wv.key_to_index:
+                return None
+
+            return model.wv[word]
+
+        elif model_type == "FastText":
+
+            if word not in model.wv.key_to_index:
+                return model.wv[word]
+
+            return model.wv[word]
+
+    except (KeyError, ValueError):
+        return None
+
+
+# ============================================================
+# 8. EXPERIMENT 1: OOV BEHAVIOR
+# ============================================================
+
+def experiment_oov(
+    glove_model,
+    word2vec_model,
+    fasttext_model
+):
+
+    print("\n" + "=" * 60)
+    print("EXPERIMENT 1: OOV BEHAVIOR")
+    print("=" * 60)
+
+    oov_words = [
+        "teachable",
+        "unteacher",
+        "supercomputer",
+        "miscomputation",
+        "unnaturally"
+    ]
+
+    models = {
+        "GloVe": glove_model,
+        "Word2Vec": word2vec_model,
+        "FastText": fasttext_model
+    }
+
+    print(
+        f"\n{'Word':<20}"
+        f"{'GloVe':<15}"
+        f"{'Word2Vec':<15}"
+        f"{'FastText':<15}"
+    )
+
+    print("-" * 65)
+
+    for word in oov_words:
+
+        results = []
+
+        for model_name, model in models.items():
+
+            if model is None:
+                results.append("N/A")
+                continue
+
+            vector = get_vector(
+                model,
+                word,
+                model_name
+            )
+
+            results.append(
+                "Available" if vector is not None
+                else "OOV"
+            )
+
+        print(
+            f"{word:<20}"
+            f"{results[0]:<15}"
+            f"{results[1]:<15}"
+            f"{results[2]:<15}"
+        )
+
+
+# ============================================================
+# 9. EXPERIMENT 2: RARE WORDS
+# ============================================================
+
+def cosine_similarity(vector1, vector2):
+
+    if vector1 is None or vector2 is None:
+        return None
+
+    denominator = (
+        np.linalg.norm(vector1)
+        * np.linalg.norm(vector2)
+    )
+
+    if denominator == 0:
+        return None
+
+    return np.dot(vector1, vector2) / denominator
+
+
+def experiment_rare_words(
+    glove_model,
+    word2vec_model,
+    fasttext_model
+):
+
+    print("\n" + "=" * 60)
+    print("EXPERIMENT 2: RARE WORD SIMILARITY")
+    print("=" * 60)
+
+    word_pairs = [
+        ("unteachable", "teacher"),
+        ("recomputation", "computation"),
+        ("unnaturalness", "natural")
+    ]
+
+    models = {
+        "GloVe": glove_model,
+        "Word2Vec": word2vec_model,
+        "FastText": fasttext_model
+    }
+
+    for word1, word2 in word_pairs:
+
+        print(f"\nWord pair: {word1} - {word2}")
+
+        for model_name, model in models.items():
+
+            if model is None:
+                print(f"{model_name}: Model unavailable")
+                continue
+
+            vector1 = get_vector(
+                model,
+                word1,
+                model_name
+            )
+
+            vector2 = get_vector(
+                model,
+                word2,
+                model_name
+            )
+
+            similarity = cosine_similarity(
+                vector1,
+                vector2
+            )
+
+            if similarity is None:
+                print(f"{model_name}: OOV - Cannot calculate")
+            else:
+                print(
+                    f"{model_name}: "
+                    f"{similarity:.4f}"
+                )
+
+
+# ============================================================
+# 10. EXPERIMENT 3: MORPHOLOGICAL RELATIONSHIPS
+# ============================================================
+
+def most_similar_glove(model, word, topn=5):
+
+    if word not in model.dictionary:
+        return []
+
+    word_id = model.dictionary[word]
+
+    target_vector = model.word_vectors[word_id]
+
+    similarities = []
+
+    for candidate, candidate_id in model.dictionary.items():
+
+        if candidate == word:
+            continue
+
+        candidate_vector = model.word_vectors[candidate_id]
+
+        similarity = cosine_similarity(
+            target_vector,
+            candidate_vector
+        )
+
+        if similarity is not None:
+            similarities.append(
+                (candidate, similarity)
+            )
+
+    similarities.sort(
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    return similarities[:topn]
+
+
+def experiment_morphology(
+    glove_model,
+    word2vec_model,
+    fasttext_model
+):
+
+    print("\n" + "=" * 60)
+    print("EXPERIMENT 3: MORPHOLOGICAL RELATIONSHIPS")
+    print("=" * 60)
+
+    test_words = [
+        "teaching",
+        "computation"
+    ]
+
+    models = {
+        "GloVe": glove_model,
+        "Word2Vec": word2vec_model,
+        "FastText": fasttext_model
+    }
+
+    for word in test_words:
+
+        print(f"\nTarget word: {word}")
+        print("-" * 60)
+
+        for model_name, model in models.items():
+
+            if model is None:
+                print(f"\n{model_name}: Model unavailable")
+                continue
+
+            print(f"\n{model_name}:")
+
+            try:
+
+                if model_name == "GloVe":
+
+                    results = most_similar_glove(
+                        model,
+                        word,
+                        topn=5
+                    )
+
+                else:
+
+                    if word not in model.wv.key_to_index:
+                        print("Word not found in vocabulary.")
+                        continue
+
+                    results = model.wv.most_similar(
+                        word,
+                        topn=5
+                    )
+
+                for similar_word, similarity in results:
+                    print(
+                        f"{similar_word}: "
+                        f"{similarity:.4f}"
+                    )
+
+            except KeyError:
+                print("Word not found in vocabulary.")
+
+
+# ============================================================
+# 11. EXPERIMENT 4: MORPHOLOGICAL ANALOGIES
+# ============================================================
+
+def glove_analogy(model, a, b, c, topn=5):
+
+    words = [a, b, c]
+
+    if any(word not in model.dictionary for word in words):
+        return []
+
+    vector_a = get_vector(model, a, "GloVe")
+    vector_b = get_vector(model, b, "GloVe")
+    vector_c = get_vector(model, c, "GloVe")
+
+    target_vector = vector_b - vector_a + vector_c
+
+    similarities = []
+
+    for word, word_id in model.dictionary.items():
+
+        if word in words:
+            continue
+
+        vector = model.word_vectors[word_id]
+
+        similarity = cosine_similarity(
+            target_vector,
+            vector
+        )
+
+        if similarity is not None:
+            similarities.append(
+                (word, similarity)
+            )
+
+    similarities.sort(
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    return similarities[:topn]
+
+
+def experiment_analogies(
+    glove_model,
+    word2vec_model,
+    fasttext_model
+):
+
+    print("\n" + "=" * 60)
+    print("EXPERIMENT 4: MORPHOLOGICAL ANALOGIES")
+    print("=" * 60)
+
+    analogies = [
+        ("teacher", "teaching", "computer"),
+        ("natural", "naturally", "quick")
+    ]
+
+    models = {
+        "GloVe": glove_model,
+        "Word2Vec": word2vec_model,
+        "FastText": fasttext_model
+    }
+
+    for a, b, c in analogies:
+
+        print(
+            f"\nAnalogy: {a} : {b} = {c} : ?"
+        )
+
+        print("-" * 60)
+
+        for model_name, model in models.items():
+
+            if model is None:
+                print(f"\n{model_name}: Model unavailable")
+                continue
+
+            print(f"\n{model_name}:")
+
+            try:
+
+                if model_name == "GloVe":
+
+                    results = glove_analogy(
+                        model,
+                        a,
+                        b,
+                        c,
+                        topn=5
+                    )
+
+                else:
+
+                    if any(
+                        word not in model.wv.key_to_index
+                        for word in [a, b, c]
+                    ):
+                        print("One or more words are OOV.")
+                        continue
+
+                    results = model.wv.most_similar(
+                        positive=[b, c],
+                        negative=[a],
+                        topn=5
+                    )
+
+                for word, similarity in results:
+                    print(
+                        f"{word}: "
+                        f"{similarity:.4f}"
+                    )
+
+            except (KeyError, ValueError) as error:
+                print("Cannot calculate analogy:", error)
+
+
+# ============================================================
+# 12. MAIN PROGRAM
+# ============================================================
+
+def main():
+
+    print("=" * 60)
+    print("GLOVE vs WORD2VEC vs FASTTEXT")
+    print("=" * 60)
+
+    # Load Brown corpus and additional sentences
+    sentences = load_dataset()
+
+    if not sentences:
+        print("No training sentences available.")
+        return
+
+    # Train GloVe
+    if os.path.exists(GLOVE_PATH):
+
+        choice = input(
+            "\nGloVe model already exists."
+            "\n1 - Load existing model"
+            "\n2 - Train new model"
+            "\nChoose: "
+        ).strip()
+
+        if choice == "2":
+            glove_model = train_glove(sentences)
+        else:
+            glove_model = load_glove()
+
+    else:
+        glove_model = train_glove(sentences)
+
+    if glove_model is None:
+        print("GloVe model could not be loaded.")
+        return
+
+    # Load previously trained models
+    word2vec_model, fasttext_model = load_previous_models()
+
+    # Run all experiments
+    experiment_oov(
+        glove_model,
+        word2vec_model,
+        fasttext_model
+    )
+
+    experiment_rare_words(
+        glove_model,
+        word2vec_model,
+        fasttext_model
+    )
+
+    experiment_morphology(
+        glove_model,
+        word2vec_model,
+        fasttext_model
+    )
+
+    experiment_analogies(
+        glove_model,
+        word2vec_model,
+        fasttext_model
+    )
+
+    print("\n" + "=" * 60)
+    print("ALL EXPERIMENTS COMPLETED")
+    print("=" * 60)
+
+
+# ============================================================
+# 13. EXECUTION
+# ============================================================
+
+if __name__ == "__main__":
+    main()
